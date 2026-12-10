@@ -174,6 +174,7 @@
           <div class="flex-row mt-8">
             <button class="btn btn-primary" id="btn-add-agenda-item">+ Add Agenda Item</button>
             <button class="btn btn-gold" id="btn-export-agenda">⬇ Export Agenda</button>
+            <div class="form-group" style="margin-left:12px"><label>Show</label><select id="agenda-filter" style="min-width:240px"></select></div>
           </div>
           <div class="card mt-16">
             <div class="section-divider">Active Items</div><div id="agenda-active-list"></div>
@@ -227,9 +228,11 @@
         <div class="tab-panel active" id="tab-gta-current">
           <div class="flex-row mt-8">
             <div class="form-group"><label>Semester</label><select id="gta-sem-select"></select></div>
+            <div class="form-group"><label>Sort by</label><select id="gta-sort"><option value="gta">GTA (last name)</option><option value="course">Course</option></select></div>
             <button class="btn btn-primary" style="margin-top:18px" id="btn-add-gta">+ Add Assignment</button>
           </div>
           <div class="card mt-16" id="gta-hours-check"></div>
+          <div class="card mt-8" id="gta-totals"></div>
           <div class="flex-row mt-8 mb-8">
             <button class="btn btn-gold btn-sm" onclick="exportGTA()">⬇ Copy Table to Clipboard</button>
           </div>
@@ -294,7 +297,7 @@
           </div>
           <div class="card">
             <div class="table-wrap"><table class="data-table" id="students-table">
-              <thead><tr><th>Name</th><th>Degree</th><th>Entry</th><th>Exp. Grad</th><th>Chair</th><th>Status</th><th>GTA Hrs</th><th></th></tr></thead>
+              <thead><tr><th>Name</th><th>Degree</th><th>Entry</th><th>Exp. Grad</th><th>Chair</th><th>Status</th><th>GTA Hrs</th><th>Fellowship</th><th></th></tr></thead>
               <tbody id="students-tbody"></tbody>
             </table></div>
           </div>
@@ -362,6 +365,13 @@
             <div class="spacer"></div>
             <button class="btn btn-primary" id="btn-add-pres">+ Log Presentation</button>
           </div>
+        </div>
+        <div class="card mt-8" id="pres-year-card">
+          <div class="flex-row" style="align-items:flex-end;gap:12px;margin-bottom:10px">
+            <div class="card-title" style="margin:0">Academic Year Overview</div>
+            <div class="form-group"><label>Academic Year</label><select id="pres-ay-select" style="min-width:140px"></select></div>
+          </div>
+          <div id="pres-year-grid"></div>
         </div>
         <div class="card mb-8 mt-8" id="pres-coverage"></div>
         <div class="card">
@@ -928,12 +938,14 @@
 </div></div>
 
 <div class="modal-overlay" id="modal-agenda"><div class="modal-box">
-  <h3>Add Agenda Item</h3>
+  <h3 id="modal-agenda-title">Add Agenda Item</h3>
+  <input type="hidden" id="ai-edit-id">
   <div class="form-group mb-10"><label>Item Description</label><textarea id="ai-text" rows="3" style="width:100%"></textarea></div>
   <div class="form-row">
     <div class="form-group"><label>Submitted By</label><input type="text" id="ai-submitter" style="width:200px"></div>
     <div class="form-group"><label>Priority</label><select id="ai-priority"><option>Normal</option><option>High</option><option>Informational</option></select></div>
   </div>
+  <div class="form-group mb-10"><label>Assign to Meeting (optional)</label><select id="ai-meeting" style="width:100%"></select></div>
   <div class="modal-footer">
     <button class="btn btn-outline" onclick="closeModal('modal-agenda')">Cancel</button>
     <button class="btn btn-primary" id="btn-save-agenda">Save</button>
@@ -1031,7 +1043,8 @@
 </div></div>
 
 <div class="modal-overlay" id="modal-gta"><div class="modal-box">
-  <h3>Add GTA Assignment</h3>
+  <h3 id="modal-gta-title">Add GTA Assignment</h3>
+  <input type="hidden" id="gta-edit-id">
   <div class="form-row">
     <div class="form-group"><label>GTA</label><select id="gta-name-sel" style="width:200px"></select></div>
     <div class="form-group"><label>Semester</label><input type="text" id="gta-sem-inp" style="width:130px"></div>
