@@ -148,10 +148,24 @@ async function driveLoad() {
     let data;
     try { data = typeof text === 'string' ? JSON.parse(text) : text; }
     catch(e) { load(); seedDefaults(); showToast('Drive file could not be parsed.', 'error'); return; }
-    Object.assign(STORE, data);
-    loadedFromDrive = true;
-    ensureStoreArrays();
-    showToast('Data loaded from Google Drive', 'success');
+    // If this browser holds NEWER changes than Drive (e.g. a save never reached Drive),
+    // keep the local copy and push it up instead of overwriting it with the stale Drive file.
+    let localData = null;
+    try { localData = JSON.parse(localStorage.getItem('uf_area_head_v3') || 'null'); } catch(pe) {}
+    const driveStamp = Number(data._savedAt) || 0;
+    const localStamp = localData ? (Number(localData._savedAt) || 0) : 0;
+    if (localData && localStamp > driveStamp) {
+      Object.assign(STORE, localData);
+      loadedFromDrive = true;
+      ensureStoreArrays();
+      showToast('Recovered newer changes from this browser and re-synced them to Drive.', 'success');
+      await driveSaveNow();
+    } else {
+      Object.assign(STORE, data);
+      loadedFromDrive = true;
+      ensureStoreArrays();
+      showToast('Data loaded from Google Drive', 'success');
+    }
   } catch(e) {
     if (!loadedFromDrive) {
       // Genuine load failure — fall back to local
@@ -164,39 +178,71 @@ async function driveLoad() {
   }
 }
 
+let _dirty = false;       // true while there are changes not yet confirmed saved to Drive
+let _saving = false;
+let _saveAgain = false;
+
 function driveSave() {
+  _dirty = true;
   setSyncStatus('saving', 'Saving…');
   clearTimeout(_saveTimer);
-  _saveTimer = setTimeout(driveSaveNow, 1500);
+  _saveTimer = setTimeout(driveSaveNow, 1000);
+}
+
+async function driveUploadOnce(json) {
+  const fileId = await driveGetFileId();
+  if (fileId) {
+    return fetch(`https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media`, {
+      method: 'PATCH',
+      headers: { 'Authorization': 'Bearer ' + _accessToken, 'Content-Type': 'application/json' },
+      body: json
+    });
+  }
+  const meta = { name: CONFIG.DRIVE_FILE_NAME, mimeType: 'application/json' };
+  const form = new FormData();
+  form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
+  form.append('file', new Blob([json], { type: 'application/json' }));
+  const resp = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {
+    method: 'POST', headers: { 'Authorization': 'Bearer ' + _accessToken }, body: form
+  });
+  if (resp.ok) { const r = await resp.clone().json(); _driveFileId = r.id; }
+  return resp;
 }
 
 async function driveSaveNow() {
+  clearTimeout(_saveTimer);
+  if (_saving) { _saveAgain = true; return; }   // a save is in flight — run again right after
+  _saving = true;
   try {
     const json = JSON.stringify(STORE, null, 2);
-    const fileId = await driveGetFileId();
-    if (fileId) {
-      await fetch(`https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media`, {
-        method: 'PATCH',
-        headers: { 'Authorization': 'Bearer ' + _accessToken, 'Content-Type': 'application/json' },
-        body: json
-      });
-    } else {
-      const meta = { name: CONFIG.DRIVE_FILE_NAME, mimeType: 'application/json' };
-      const form = new FormData();
-      form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
-      form.append('file', new Blob([json], { type: 'application/json' }));
-      const resp = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {
-        method: 'POST', headers: { 'Authorization': 'Bearer ' + _accessToken }, body: form
-      });
-      const result = await resp.json();
-      _driveFileId = result.id;
+    let resp = await driveUploadOnce(json);
+    if (resp.status === 401) {                    // expired login token: refresh once and retry
+      await ensureFreshToken();
+      resp = await driveUploadOnce(json);
     }
+    if (!resp.ok) {
+      const txt = await resp.text();
+      throw new Error('Drive responded ' + resp.status + ': ' + txt.slice(0, 160));
+    }
+    _dirty = false;
     setSyncStatus('ok', 'Saved');
   } catch(e) {
-    setSyncStatus('error', 'Save failed');
-    showToast('Drive save failed: ' + e.message, 'error');
+    setSyncStatus('error', 'NOT saved to Drive');
+    showToast('Drive save failed — your changes are kept in this browser and will retry. (' + e.message + ')', 'error');
+    setTimeout(() => { if (_dirty) driveSaveNow(); }, 15000);   // keep retrying
+  } finally {
+    _saving = false;
+    if (_saveAgain) { _saveAgain = false; driveSaveNow(); }
   }
 }
+
+// Push pending changes immediately when you switch tabs / minimize, and warn before closing with unsaved changes
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && _dirty && _accessToken) driveSaveNow();
+});
+window.addEventListener('beforeunload', (e) => {
+  if (_dirty && _accessToken) { driveSaveNow(); e.preventDefault(); e.returnValue = ''; }
+});
 
 // ═══════════════════════════════════════
 // CALENDAR

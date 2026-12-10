@@ -48,6 +48,7 @@ const STORE = {
 };
 
 function save() {
+  STORE._savedAt = Date.now();   // used to decide whether local or Drive copy is newer on load
   localStorage.setItem('uf_area_head_v3', JSON.stringify(STORE));
   if (typeof _accessToken !== 'undefined' && _accessToken) driveSave();
 }

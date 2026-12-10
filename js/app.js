@@ -12,6 +12,25 @@ function initApp() {
   setupSubmissionHandlers();
   setupArchiveHandlers();
   renderPage('dashboard');
+  ensureJuryReminder();
+}
+
+// One-time: add a recurring annual reminder to schedule end-of-year juries (skipped if you already have one)
+async function ensureJuryReminder() {
+  if (STORE.settings._juryReminderSeeded) return;
+  STORE.settings._juryReminderSeeded = true;
+  if (STORE.tasks.some(t => /\bjur(y|ies)\b/i.test(t.title || ''))) { save(); return; }
+  const now = new Date(), thisYear = now.getFullYear();
+  const yy = (new Date(thisYear, 1, 15) < now) ? thisYear + 1 : thisYear;
+  const due = yy + '-02-15';
+  const title = 'Schedule end-of-year juries';
+  const notes = 'Build the jury sign-up sheet (Sign-Up Sheets → Builder), reserve rooms, and tell faculty the dates.';
+  let gcalId = null;
+  try { gcalId = await calCreateReminder(title, due, notes, 'med'); } catch(e) {}
+  STORE.tasks.push({ id: uid(), title, due, urg: 'med', freq: 'Annual', notes, emailTemplate: '', done: false, gcalId });
+  save();
+  showToast('Added a recurring reminder: "Schedule end-of-year juries" (Feb 15 — edit the date in Tasks if needed).', 'success');
+  if (typeof renderTasks === 'function') renderTasks();
 }
 
 // ── Navigation ──
@@ -483,19 +502,54 @@ window.delMeeting = async function(id) {
   }
   STORE.meetings=STORE.meetings.filter(m=>m.id!==id); save(); renderMeetingsSchedule();
 };
+function upcomingMeetingsList() { return STORE.meetings.filter(m=>m.date>=today()).sort((a,b)=>a.date.localeCompare(b.date)); }
+function agendaMatch(a, f) {
+  if (f==='all' || !f) return true;
+  const upIds = new Set(upcomingMeetingsList().map(m=>m.id));
+  if (f==='none') return !a.meetingId || !upIds.has(a.meetingId);   // unassigned, or assigned to a meeting that has passed
+  return a.meetingId===f;
+}
 function renderAgendaItems() {
-  const active = STORE.agendaItems.filter(a=>!a.done);
-  const done = STORE.agendaItems.filter(a=>a.done);
-  const row = (a,idx,arr)=>`<div class="agenda-item-row" data-id="${a.id}" draggable="true" ondragstart="agendaDragStart(event,'${a.id}')" ondragover="agendaDragOver(event)" ondrop="agendaDrop(event,'${a.id}')">
+  const filterEl = document.getElementById('agenda-filter');
+  if (filterEl) {
+    const prev = filterEl.value || 'all';
+    filterEl.innerHTML = '<option value="all">All items</option><option value="none">Not assigned to an upcoming meeting</option>' +
+      upcomingMeetingsList().map(m=>`<option value="${m.id}">${fmtDate(m.date)}${m.time?' · '+m.time:''}</option>`).join('');
+    filterEl.value = [...filterEl.options].some(o=>o.value===prev) ? prev : 'all';
+  }
+  const f = filterEl ? filterEl.value : 'all';
+  const active = STORE.agendaItems.filter(a=>!a.done && agendaMatch(a,f));
+  const done = STORE.agendaItems.filter(a=>a.done && agendaMatch(a,f));
+  const meetingLabel = a => { const m = STORE.meetings.find(x=>x.id===a.meetingId); return m ? fmtDate(m.date) : ''; };
+  const row = (a)=>`<div class="agenda-item-row" data-id="${a.id}" draggable="true" ondragstart="agendaDragStart(event,'${a.id}')" ondragover="agendaDragOver(event)" ondrop="agendaDrop(event,'${a.id}')">
     <span style="cursor:grab;color:var(--gray-400);font-size:16px;margin-right:2px;user-select:none">⠿</span>
     <input type="checkbox" ${a.done?'checked':''} onchange="toggleAgendaItem('${a.id}')">
     <div class="ai-text">${a.text}<div class="ai-submitter">${a.submitter?'— '+a.submitter:''}</div></div>
+    ${meetingLabel(a)?`<span class="pill pill-navy" style="font-size:10px">📅 ${meetingLabel(a)}</span>`:''}
     <span class="pill ${a.priority==='High'?'pill-red':a.priority==='Informational'?'pill-blue':'pill-gray'}">${a.priority}</span>
+    <button class="btn btn-outline btn-xs" onclick="editAgendaItem('${a.id}')">✎</button>
     <button class="btn btn-danger btn-xs" onclick="delAgendaItem('${a.id}')">✕</button>
   </div>`;
   document.getElementById('agenda-active-list').innerHTML = active.length ? active.map(row).join('') : '<div class="text-muted">No active items.</div>';
   document.getElementById('agenda-completed-list').innerHTML = done.length ? done.map(row).join('') : '<div class="text-muted">None yet.</div>';
 }
+function populateAgendaMeetingSelect(selectedId) {
+  const sel = document.getElementById('ai-meeting');
+  sel.innerHTML = '<option value="">Not assigned (any meeting)</option>' +
+    upcomingMeetingsList().map(m=>`<option value="${m.id}">${fmtDate(m.date)}${m.time?' · '+m.time:''}</option>`).join('');
+  sel.value = selectedId || '';
+  if (sel.value !== (selectedId||'')) sel.value = '';
+}
+window.editAgendaItem = function(id) {
+  const a = STORE.agendaItems.find(x=>x.id===id); if(!a) return;
+  document.getElementById('ai-edit-id').value = id;
+  document.getElementById('modal-agenda-title').textContent = 'Edit Agenda Item';
+  document.getElementById('ai-text').value = a.text || '';
+  document.getElementById('ai-submitter').value = a.submitter || '';
+  document.getElementById('ai-priority').value = a.priority || 'Normal';
+  populateAgendaMeetingSelect(a.meetingId);
+  openModal('modal-agenda');
+};
 let _dragId=null;
 window.agendaDragStart=function(e,id){_dragId=id;e.dataTransfer.effectAllowed='move';};
 window.agendaDragOver=function(e){e.preventDefault();e.dataTransfer.dropEffect='move';};
@@ -728,9 +782,32 @@ window.delGTA = function(id) {
   save(); renderGTATable();
 };
 
+window.clearAllEvents = function() {
+  const n = (STORE.events || []).length;
+  if (!n) { showToast('There are no manual events to clear.', 'info'); return; }
+  if (!confirm('Delete all ' + n + ' manual event' + (n !== 1 ? 's' : '') + ' from the dashboard?\n\nThis does not touch Google Calendar — remove any synced copies there yourself.')) return;
+  STORE.events = [];
+  save();
+  showToast('Cleared ' + n + ' manual event' + (n !== 1 ? 's' : '') + '.', 'success');
+  if (typeof renderEventsTable === 'function') renderEventsTable();
+  if (typeof renderMiniCal === 'function') renderMiniCal();
+};
+
+function gtaArea(course) {
+  const c = String(course||'').toLowerCase();
+  if (/studio|electro|lab\b|laptop|tech|mus 1360|^mus\b/.test(c)) return 'Studios & Technology';
+  if (/comp skills|digital musicianship|^muc\b|composition/.test(c)) return 'Composition';
+  if (/theory|aural|rudiments|counterpoint|arrang|form &|^mut\b/.test(c)) return 'Theory & Aural Skills';
+  return 'Other';
+}
+
 function renderGTATable() {
   const sem=document.getElementById('gta-sem-select').value||STORE.settings.currentSemester;
-  const asgns=STORE.gtaAssignments.filter(a=>a.semester===sem).sort((a,b)=>a.gta.localeCompare(b.gta));
+  const sortMode=(document.getElementById('gta-sort')||{}).value||'gta';
+  const asgns=STORE.gtaAssignments.filter(a=>a.semester===sem).sort((a,b)=>{
+    if (sortMode==='course') return (a.course||'').localeCompare(b.course||'') || lastName(a.gta).localeCompare(lastName(b.gta));
+    return lastName(a.gta).localeCompare(lastName(b.gta)) || (a.course||'').localeCompare(b.course||'');
+  });
   // Hours check: total assigned vs available per GTA
   const hoursMap={};
   asgns.forEach(a=>{ hoursMap[a.gta]=(hoursMap[a.gta]||0)+Number(a.hours); });
@@ -745,12 +822,50 @@ function renderGTATable() {
     </div>`;
   }).join('');
   document.getElementById('gta-hours-check').innerHTML=`<div class="card-title">Hours Check — ${sem}</div><div>${hoursHtml||'<span class="text-muted">No GTA students configured (set GTA hours on student record).</span>'}</div>`;
+
+  // Totals by area and by course
+  const byArea={}, byCourse={};
+  asgns.forEach(a=>{
+    const area=gtaArea(a.course), h=Number(a.hours)||0;
+    byArea[area]=byArea[area]||{hours:0,people:new Set()}; byArea[area].hours+=h; byArea[area].people.add(a.gta);
+    const key=a.course||'(no course)';
+    byCourse[key]=byCourse[key]||{hours:0,people:new Set(),tor:0}; byCourse[key].hours+=h; byCourse[key].people.add(a.gta); if(a.tor) byCourse[key].tor++;
+  });
+  const totalHours=asgns.reduce((t,a)=>t+(Number(a.hours)||0),0);
+  const areaHtml=Object.entries(byArea).sort((a,b)=>a[0].localeCompare(b[0])).map(([area,v])=>
+    `<span style="display:inline-block;background:var(--gold-pale);border-radius:6px;padding:5px 10px;margin:3px;font-size:12px"><strong>${area}</strong> · ${v.hours}h · ${v.people.size} GTA${v.people.size!==1?'s':''}</span>`).join('');
+  const courseRows=Object.entries(byCourse).sort((a,b)=>a[0].localeCompare(b[0])).map(([c,v])=>
+    `<tr><td>${c}${v.tor?' <span class="pill pill-gold" style="font-size:10px">ToR</span>':''}</td><td>${v.people.size}</td><td><strong>${v.hours}</strong></td></tr>`).join('');
+  document.getElementById('gta-totals').innerHTML = asgns.length ? `
+    <div class="card-title">Totals — ${sem} <span style="font-size:12px;font-weight:400;color:var(--gray-400)">(${totalHours} hours across ${asgns.length} assignment${asgns.length!==1?'s':''})</span></div>
+    <div style="margin-bottom:10px">${areaHtml}</div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>Course</th><th>GTAs</th><th>Total hours</th></tr></thead><tbody>${courseRows}</tbody></table></div>
+    <div class="text-muted" style="font-size:11px;margin-top:6px">Areas are grouped automatically from course names (Theory &amp; Aural, Composition, Studios &amp; Technology).</div>`
+    : '<div class="text-muted">No assignments for this semester yet.</div>';
+
   document.getElementById('gta-tbody').innerHTML=asgns.map(a=>`<tr>
     <td><strong>${a.gta}</strong></td><td>${a.course}</td><td>${a.hours}</td><td>${a.supervisor}</td>
     <td>${a.tor?'<span class="pill pill-gold">ToR</span>':''}</td>
-    <td><button class="btn btn-danger btn-xs" onclick="delGTA('${a.id}')">✕</button></td>
+    <td style="white-space:nowrap"><button class="btn btn-outline btn-xs" onclick="editGTA('${a.id}')">✎</button> <button class="btn btn-danger btn-xs" onclick="delGTA('${a.id}')">✕</button></td>
   </tr>`).join('')||'<tr><td colspan="6" class="text-muted" style="padding:16px">No assignments.</td></tr>';
 }
+
+window.editGTA = function(id) {
+  const a = STORE.gtaAssignments.find(x => x.id === id); if (!a) return;
+  const names = studentsActiveDuringSemester(a.semester).filter(s => s.hours > 0).map(s => s.name);
+  if (!names.includes(a.gta)) names.unshift(a.gta);
+  const sel = document.getElementById('gta-name-sel');
+  sel.innerHTML = names.map(n => `<option>${esc(n)}</option>`).join('');
+  sel.value = a.gta;
+  document.getElementById('gta-edit-id').value = id;
+  document.getElementById('modal-gta-title').textContent = 'Edit GTA Assignment';
+  document.getElementById('gta-sem-inp').value = a.semester;
+  document.getElementById('gta-course').value = a.course || '';
+  document.getElementById('gta-hours').value = a.hours || '';
+  document.getElementById('gta-super').value = a.supervisor || '';
+  document.getElementById('gta-tor').value = a.tor ? '1' : '0';
+  openModal('modal-gta');
+};
 window.exportGTA = function() {
   const sem=document.getElementById('gta-sem-select').value||STORE.settings.currentSemester;
   const asgns=STORE.gtaAssignments.filter(a=>a.semester===sem).sort((a,b)=>a.gta.localeCompare(b.gta));
@@ -920,8 +1035,9 @@ function renderStudents() {
     <td>${s.entry||'—'}</td><td>${s.grad||'—'}</td><td>${s.chair||'—'}</td>
     <td>${s.status?`<span class="pill pill-blue" style="font-size:10px">${s.status}</span>`:''}</td>
     <td>${s.hours>0?s.hours:''}</td>
+    <td>${s.fellow?'<span class="pill pill-gold">Fellowship</span>':''}</td>
     <td><button class="btn btn-outline btn-xs" onclick="event.stopPropagation();openPersonModal('${s.id}')">✎ Edit</button></td>
-  </tr>`).join('')||'<tr><td colspan="8" class="text-muted" style="padding:16px">No active students.</td></tr>';
+  </tr>`).join('')||'<tr><td colspan="9" class="text-muted" style="padding:16px">No active students.</td></tr>';
   // Alumni roster
   renderAlumni();
 }
@@ -1121,7 +1237,52 @@ function renderPresentations() {
     <td style="font-size:12px">${p.notes||''}</td>
     <td><button class="btn btn-danger btn-xs" onclick="delPres('${p.id}')">✕</button></td>
   </tr>`).join('') || '<tr><td colspan="5" class="text-muted" style="padding:16px">No presentations in this range.</td></tr>';
+  renderPresentationYearGrid();
 }
+
+function academicYearOf(sem) {
+  const m = String(sem||'').match(/(Spring|Summer|Fall)\s+(\d{4})/i); if (!m) return null;
+  const y = parseInt(m[2]); return m[1].toLowerCase()==='fall' ? y : y-1;
+}
+function renderPresentationYearGrid() {
+  const sel = document.getElementById('pres-ay-select'), el = document.getElementById('pres-year-grid');
+  if (!sel || !el) return;
+  const years = new Set();
+  STORE.presentations.forEach(p => { const y = academicYearOf(p.semester); if (y) years.add(y); });
+  const curAY = academicYearOf(STORE.settings.currentSemester); if (curAY) years.add(curAY);
+  const sorted = [...years].sort((a,b)=>b-a);
+  const prev = sel.value;
+  sel.innerHTML = sorted.map(y=>`<option value="${y}">${y}–${y+1}</option>`).join('');
+  sel.value = (prev && sorted.includes(parseInt(prev))) ? prev : String(curAY || sorted[0] || '');
+  const ay = parseInt(sel.value);
+  if (!ay) { el.innerHTML = '<div class="text-muted">No presentations logged yet.</div>'; return; }
+  const fall = 'Fall ' + ay, spring = 'Spring ' + (ay+1);
+
+  const roster = new Map();
+  [...studentsActiveDuringSemester(fall), ...studentsActiveDuringSemester(spring)].forEach(s => roster.set(s.name, s));
+  const byStu = {};
+  STORE.presentations.forEach(p => {
+    if (p.semester !== fall && p.semester !== spring) return;
+    if (!roster.has(p.student)) roster.set(p.student, { name: p.student });   // keep unmatched names visible
+    (byStu[p.student] = byStu[p.student] || { fall: [], spring: [] })[p.semester === fall ? 'fall' : 'spring'].push(p.date);
+  });
+  const chips = (dates) => dates && dates.length
+    ? dates.sort().map(d=>`<span style="display:inline-block;background:#d4edda;color:var(--green);border-radius:4px;padding:2px 8px;font-size:12px;margin:1px">${fmtDate(d)}</span>`).join('')
+    : '<span class="text-muted">—</span>';
+  const people = [...roster.values()].sort((a,b)=>lastName(a.name).localeCompare(lastName(b.name)));
+  let done = 0;
+  const rows = people.map(s => {
+    const r = byStu[s.name] || { fall: [], spring: [] };
+    const any = r.fall.length || r.spring.length; if (any) done++;
+    const status = any
+      ? `<span class="pill pill-green">✓ Presented${r.fall.length && r.spring.length ? ' (both)' : r.fall.length ? ' (Fall)' : ' (Spring)'}</span>`
+      : '<span class="pill pill-red">Needs to present</span>';
+    return `<tr><td><strong>${s.name}</strong></td><td>${chips(r.fall)}</td><td>${chips(r.spring)}</td><td>${status}</td></tr>`;
+  }).join('');
+  el.innerHTML = `<div style="font-size:13px;font-weight:600;margin-bottom:8px">${ay}–${ay+1}: ${done} of ${people.length} students have presented</div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>Student</th><th>${fall}</th><th>${spring}</th><th>This year</th></tr></thead><tbody>${rows || '<tr><td colspan="4" class="text-muted">No students found for this academic year.</td></tr>'}</tbody></table></div>`;
+}
+
 window.delPres=function(id){STORE.presentations=STORE.presentations.filter(p=>p.id!==id);save();renderPresentations();};
 
 // ═══════════════════════════════════
@@ -1412,19 +1573,35 @@ function setupEventHandlers() {
   });
 
   // Agenda
-  document.getElementById('btn-add-agenda-item').addEventListener('click',()=>openModal('modal-agenda'));
+  document.getElementById('btn-add-agenda-item').addEventListener('click',()=>{
+    document.getElementById('ai-edit-id').value='';
+    document.getElementById('modal-agenda-title').textContent='Add Agenda Item';
+    ['ai-text','ai-submitter'].forEach(f=>document.getElementById(f).value='');
+    document.getElementById('ai-priority').value='Normal';
+    // default the assignment to whatever meeting is currently selected in the filter
+    const f=document.getElementById('agenda-filter').value;
+    populateAgendaMeetingSelect(f && f!=='all' && f!=='none' ? f : '');
+    openModal('modal-agenda');
+  });
+  document.getElementById('agenda-filter').addEventListener('change',renderAgendaItems);
   document.getElementById('btn-save-agenda').addEventListener('click',()=>{
     const text=document.getElementById('ai-text').value.trim();
-    if(!text) return showToast('Description required.','error');
-    STORE.agendaItems.push({id:uid(),text,submitter:document.getElementById('ai-submitter').value,priority:document.getElementById('ai-priority').value,done:false,date:today()});
+    if(!text) return showToast('Item description required.','error');
+    const rec={text,submitter:document.getElementById('ai-submitter').value.trim(),priority:document.getElementById('ai-priority').value,meetingId:document.getElementById('ai-meeting').value||''};
+    const editId=document.getElementById('ai-edit-id').value;
+    if(editId){ const a=STORE.agendaItems.find(x=>x.id===editId); if(a) Object.assign(a,rec); }
+    else STORE.agendaItems.push({id:uid(),done:false,...rec});
     save(); closeModal('modal-agenda');
+    document.getElementById('ai-edit-id').value='';
     ['ai-text','ai-submitter'].forEach(f=>document.getElementById(f).value='');
     renderAgendaItems();
   });
   document.getElementById('btn-export-agenda').addEventListener('click',()=>{
-    const active=STORE.agendaItems.filter(a=>!a.done);
+    const fv=document.getElementById('agenda-filter').value||'all';
+    const active=STORE.agendaItems.filter(a=>!a.done && agendaMatch(a,fv));
+    const expMtg=STORE.meetings.find(m=>m.id===fv);
     const high=active.filter(a=>a.priority==='High'),normal=active.filter(a=>a.priority==='Normal'),info=active.filter(a=>a.priority==='Informational');
-    let text='UF COMPOSITION & THEORY AREA — FACULTY MEETING AGENDA\nDate: ___________________\n\n';
+    let text='UF COMPOSITION & THEORY AREA — FACULTY MEETING AGENDA\nDate: '+(expMtg?fmtDate(expMtg.date):'___________________')+'\n\n';
     if(high.length){text+='HIGH PRIORITY\n';high.forEach((a,i)=>{text+=`${i+1}. ${a.text}`;text+='\n';});text+='\n';}
     if(normal.length){text+='AGENDA ITEMS\n';normal.forEach((a,i)=>{text+=`${i+1}. ${a.text}`;text+='\n';});text+='\n';}
     if(info.length){text+='FOR INFORMATION\n';info.forEach((a,i)=>{text+=`${i+1}. ${a.text}`;text+='\n';});}
@@ -1460,15 +1637,24 @@ function setupEventHandlers() {
     sel.innerHTML=activeThen.map(s=>`<option>${s.name}</option>`).join('');
     if(!activeThen.length) sel.innerHTML='<option value="">No GTA students for this semester</option>';
     document.getElementById('gta-sem-inp').value=sem;
+    document.getElementById('gta-edit-id').value='';
+    document.getElementById('modal-gta-title').textContent='Add GTA Assignment';
+    ['gta-course','gta-hours','gta-super'].forEach(f=>document.getElementById(f).value='');
+    document.getElementById('gta-tor').value='0';
     openModal('modal-gta');
   });
+  document.getElementById('gta-sort').addEventListener('change',renderGTATable);
   document.getElementById('btn-save-gta').addEventListener('click',()=>{
     const course=document.getElementById('gta-course').value.trim();
     if(!course) return showToast('Course required.','error');
-    STORE.gtaAssignments.push({id:uid(),gta:document.getElementById('gta-name-sel').value,semester:document.getElementById('gta-sem-inp').value,course,hours:parseInt(document.getElementById('gta-hours').value)||0,supervisor:document.getElementById('gta-super').value,tor:document.getElementById('gta-tor').value==='1'});
+    const rec={gta:document.getElementById('gta-name-sel').value,semester:document.getElementById('gta-sem-inp').value,course,hours:parseInt(document.getElementById('gta-hours').value)||0,supervisor:document.getElementById('gta-super').value,tor:document.getElementById('gta-tor').value==='1'};
+    const editId=document.getElementById('gta-edit-id').value;
+    if(editId){ const a=STORE.gtaAssignments.find(x=>x.id===editId); if(a) Object.assign(a,rec); }
+    else STORE.gtaAssignments.push({id:uid(),...rec});
     save(); closeModal('modal-gta');
-    ['gta-course','gta-super'].forEach(f=>document.getElementById(f).value='');
-    renderGTATable();
+    document.getElementById('gta-edit-id').value='';
+    ['gta-course','gta-super','gta-hours'].forEach(f=>document.getElementById(f).value='');
+    renderGTATable(); renderGTAHistory();
   });
 
   // Studio
@@ -1580,6 +1766,7 @@ function setupEventHandlers() {
   });
 
   // Presentations
+  const aySel=document.getElementById('pres-ay-select'); if(aySel) aySel.addEventListener('change',renderPresentationYearGrid);
   ['pres-from-filter','pres-to-filter','pres-stu-filter'].forEach(id=>{
     const el=document.getElementById(id); if(el) el.addEventListener('change',renderPresentations);
   });
