@@ -228,15 +228,14 @@
         <div class="tab-panel active" id="tab-gta-current">
           <div class="flex-row mt-8">
             <div class="form-group"><label>Semester</label><select id="gta-sem-select"></select></div>
-            <div class="form-group"><label>Sort by</label><select id="gta-sort"><option value="gta">GTA (last name)</option><option value="course">Course</option></select></div>
             <button class="btn btn-primary" style="margin-top:18px" id="btn-add-gta">+ Add Assignment</button>
           </div>
           <div class="card mt-16" id="gta-hours-check"></div>
-          <div class="card mt-8" id="gta-totals"></div>
           <div class="flex-row mt-8 mb-8">
             <button class="btn btn-gold btn-sm" onclick="exportGTA()">⬇ Copy Table to Clipboard</button>
           </div>
           <div class="card mt-8"><div class="table-wrap"><table class="data-table"><thead><tr><th>GTA</th><th>Course</th><th>Hours</th><th>Supervisor</th><th>ToR</th><th></th></tr></thead><tbody id="gta-tbody"></tbody></table></div></div>
+          <div class="card mt-8" id="gta-totals"></div>
         </div>
         <div class="tab-panel" id="tab-gta-history">
           <div class="filter-bar mt-8"><div class="form-group"><label>Filter by GTA</label><select id="gta-hist-filter"><option value="">All</option></select></div></div>
@@ -354,31 +353,40 @@
       <!-- PRESENTATIONS -->
       <div class="page" id="page-presentations">
         <div class="page-title">Studio Presentations</div>
-        <div class="page-sub">Composition studio class presentation history</div>
-        <div class="card mt-8" style="padding:14px 18px">
-          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:var(--gray-600);margin-bottom:10px">Filter</div>
-          <div class="flex-row" style="align-items:flex-end;flex-wrap:wrap;gap:12px">
-            <div class="form-group"><label>From Semester</label><select id="pres-from-filter"><option value="">Earliest</option></select></div>
-            <div class="form-group"><label>To Semester</label><select id="pres-to-filter"><option value="">Latest</option></select></div>
-            <div class="form-group"><label>Student</label><select id="pres-stu-filter"><option value="">All students</option></select></div>
-            <button class="btn btn-outline btn-sm" id="btn-pres-clear-filter" style="margin-bottom:1px">Clear</button>
-            <div class="spacer"></div>
-            <button class="btn btn-primary" id="btn-add-pres">+ Log Presentation</button>
+        <div class="page-sub">Who has presented each academic year, and the log of individual presentations</div>
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="pres-overview">Academic Year Overview</button>
+          <button class="tab-btn" data-tab="pres-log">Presentation Log</button>
+        </div>
+
+        <div class="tab-panel active" id="tab-pres-overview">
+          <div class="card mt-8" id="pres-year-card">
+            <div class="flex-row" style="align-items:flex-end;gap:12px;margin-bottom:10px">
+              <div class="card-title" style="margin:0">Academic Year Overview</div>
+              <div class="form-group"><label>Academic Year</label><select id="pres-ay-select" style="min-width:140px"></select></div>
+            </div>
+            <div id="pres-year-grid"></div>
           </div>
         </div>
-        <div class="card mt-8" id="pres-year-card">
-          <div class="flex-row" style="align-items:flex-end;gap:12px;margin-bottom:10px">
-            <div class="card-title" style="margin:0">Academic Year Overview</div>
-            <div class="form-group"><label>Academic Year</label><select id="pres-ay-select" style="min-width:140px"></select></div>
+
+        <div class="tab-panel" id="tab-pres-log">
+          <div class="card mt-8" style="padding:14px 18px">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:var(--gray-600);margin-bottom:10px">Filter</div>
+            <div class="flex-row" style="align-items:flex-end;flex-wrap:wrap;gap:12px">
+              <div class="form-group"><label>From Semester</label><select id="pres-from-filter"><option value="">Earliest</option></select></div>
+              <div class="form-group"><label>To Semester</label><select id="pres-to-filter"><option value="">Latest</option></select></div>
+              <div class="form-group"><label>Student</label><select id="pres-stu-filter"><option value="">All students</option></select></div>
+              <button class="btn btn-outline btn-sm" id="btn-pres-clear-filter" style="margin-bottom:1px">Clear</button>
+              <div class="spacer"></div>
+              <button class="btn btn-primary" id="btn-add-pres">+ Log Presentation</button>
+            </div>
           </div>
-          <div id="pres-year-grid"></div>
-        </div>
-        <div class="card mb-8 mt-8" id="pres-coverage"></div>
-        <div class="card">
-          <div class="table-wrap"><table class="data-table" id="pres-table">
-            <thead><tr><th>Date</th><th>Semester</th><th>Student</th><th>Notes</th><th></th></tr></thead>
-            <tbody id="pres-tbody"></tbody>
-          </table></div>
+          <div class="card mt-8">
+            <div class="table-wrap"><table class="data-table" id="pres-table">
+              <thead><tr><th>Date</th><th>Semester</th><th>Student</th><th>Notes</th><th></th></tr></thead>
+              <tbody id="pres-tbody"></tbody>
+            </table></div>
+          </div>
         </div>
       </div>
 
