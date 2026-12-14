@@ -793,21 +793,9 @@ window.clearAllEvents = function() {
   if (typeof renderMiniCal === 'function') renderMiniCal();
 };
 
-function gtaArea(course) {
-  const c = String(course||'').toLowerCase();
-  if (/studio|electro|lab\b|laptop|tech|mus 1360|^mus\b/.test(c)) return 'Studios & Technology';
-  if (/comp skills|digital musicianship|^muc\b|composition/.test(c)) return 'Composition';
-  if (/theory|aural|rudiments|counterpoint|arrang|form &|^mut\b/.test(c)) return 'Theory & Aural Skills';
-  return 'Other';
-}
-
 function renderGTATable() {
   const sem=document.getElementById('gta-sem-select').value||STORE.settings.currentSemester;
-  const sortMode=(document.getElementById('gta-sort')||{}).value||'gta';
-  const asgns=STORE.gtaAssignments.filter(a=>a.semester===sem).sort((a,b)=>{
-    if (sortMode==='course') return (a.course||'').localeCompare(b.course||'') || lastName(a.gta).localeCompare(lastName(b.gta));
-    return lastName(a.gta).localeCompare(lastName(b.gta)) || (a.course||'').localeCompare(b.course||'');
-  });
+  const asgns=STORE.gtaAssignments.filter(a=>a.semester===sem).sort((a,b)=>lastName(a.gta).localeCompare(lastName(b.gta)) || (a.course||'').localeCompare(b.course||''));
   // Hours check: total assigned vs available per GTA
   const hoursMap={};
   asgns.forEach(a=>{ hoursMap[a.gta]=(hoursMap[a.gta]||0)+Number(a.hours); });
@@ -823,25 +811,30 @@ function renderGTATable() {
   }).join('');
   document.getElementById('gta-hours-check').innerHTML=`<div class="card-title">Hours Check — ${sem}</div><div>${hoursHtml||'<span class="text-muted">No GTA students configured (set GTA hours on student record).</span>'}</div>`;
 
-  // Totals by area and by course
-  const byArea={}, byCourse={};
-  asgns.forEach(a=>{
-    const area=gtaArea(a.course), h=Number(a.hours)||0;
-    byArea[area]=byArea[area]||{hours:0,people:new Set()}; byArea[area].hours+=h; byArea[area].people.add(a.gta);
-    const key=a.course||'(no course)';
-    byCourse[key]=byCourse[key]||{hours:0,people:new Set(),tor:0}; byCourse[key].hours+=h; byCourse[key].people.add(a.gta); if(a.tor) byCourse[key].tor++;
+  // Hours by course (several GTAs can share one course). Spelling/case differences are merged.
+  const byCourse = {};
+  asgns.forEach(a => {
+    const name = String(a.course || '(no course)').trim().replace(/\s+/g, ' ');
+    const key = name.toLowerCase();
+    const c = byCourse[key] = byCourse[key] || { name, hours: 0, people: {}, spellings: {} };
+    c.spellings[name] = (c.spellings[name] || 0) + 1;
+    const h = Number(a.hours) || 0;
+    c.hours += h;
+    const p = c.people[a.gta] = c.people[a.gta] || { hours: 0, tor: false };
+    p.hours += h; if (a.tor) p.tor = true;
   });
-  const totalHours=asgns.reduce((t,a)=>t+(Number(a.hours)||0),0);
-  const areaHtml=Object.entries(byArea).sort((a,b)=>a[0].localeCompare(b[0])).map(([area,v])=>
-    `<span style="display:inline-block;background:var(--gold-pale);border-radius:6px;padding:5px 10px;margin:3px;font-size:12px"><strong>${area}</strong> · ${v.hours}h · ${v.people.size} GTA${v.people.size!==1?'s':''}</span>`).join('');
-  const courseRows=Object.entries(byCourse).sort((a,b)=>a[0].localeCompare(b[0])).map(([c,v])=>
-    `<tr><td>${c}${v.tor?' <span class="pill pill-gold" style="font-size:10px">ToR</span>':''}</td><td>${v.people.size}</td><td><strong>${v.hours}</strong></td></tr>`).join('');
-  document.getElementById('gta-totals').innerHTML = asgns.length ? `
-    <div class="card-title">Totals — ${sem} <span style="font-size:12px;font-weight:400;color:var(--gray-400)">(${totalHours} hours across ${asgns.length} assignment${asgns.length!==1?'s':''})</span></div>
-    <div style="margin-bottom:10px">${areaHtml}</div>
-    <div class="table-wrap"><table class="data-table"><thead><tr><th>Course</th><th>GTAs</th><th>Total hours</th></tr></thead><tbody>${courseRows}</tbody></table></div>
-    <div class="text-muted" style="font-size:11px;margin-top:6px">Areas are grouped automatically from course names (Theory &amp; Aural, Composition, Studios &amp; Technology).</div>`
-    : '<div class="text-muted">No assignments for this semester yet.</div>';
+  Object.values(byCourse).forEach(c => {
+    c.name = Object.entries(c.spellings).sort((x, y) =>
+      (y[1] - x[1]) || ((y[0].match(/[A-Z]/g) || []).length - (x[0].match(/[A-Z]/g) || []).length))[0][0];
+  });
+  const totalHours = asgns.reduce((t, a) => t + (Number(a.hours) || 0), 0);
+  const courseRows = Object.values(byCourse).sort((x, y) => x.name.localeCompare(y.name)).map(c =>
+    `<tr><td><strong>${esc(c.name)}</strong></td><td><strong>${c.hours}</strong></td><td>${Object.entries(c.people).map(([n, p]) => esc(n) + ' (' + p.hours + 'h' + (p.tor ? ', ToR' : '') + ')').join(', ')}</td></tr>`).join('');
+  const totalsEl = document.getElementById('gta-totals');
+  totalsEl.style.display = asgns.length ? '' : 'none';
+  totalsEl.innerHTML = `<div class="card-title">Hours by Course — ${sem}</div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>Course</th><th>Total hours</th><th>GTAs assigned</th></tr></thead><tbody>${courseRows}
+    <tr><td><strong>All courses</strong></td><td><strong>${totalHours}</strong></td><td>${asgns.length} assignment${asgns.length !== 1 ? 's' : ''}</td></tr></tbody></table></div>`;
 
   document.getElementById('gta-tbody').innerHTML=asgns.map(a=>`<tr>
     <td><strong>${a.gta}</strong></td><td>${a.course}</td><td>${a.hours}</td><td>${a.supervisor}</td>
@@ -1200,38 +1193,6 @@ function renderPresentations() {
   if (stuSel.value) list = list.filter(p => p.student === stuSel.value);
   list.sort((a,b) => b.date.localeCompare(a.date));
 
-  // Coverage — semesters in current filter range
-  const inRangeSems = allSems.filter(s => {
-    const k = semKey(s);
-    return (!fromKey || k >= fromKey) && (!toKey || k <= toKey);
-  });
-  const presentedInRange = new Set(
-    STORE.presentations
-      .filter(p => inRangeSems.includes(p.semester))
-      .map(p=>p.student)
-  );
-  const activeStudents = students().sort((a,b)=>lastName(a.name).localeCompare(lastName(b.name)));
-  const hasPresented = activeStudents.filter(s=>presentedInRange.has(s.name));
-  const notYet       = activeStudents.filter(s=>!presentedInRange.has(s.name));
-
-  const rangeLabel = fromSel.value && toSel.value && fromSel.value !== toSel.value
-    ? `${fromSel.value} – ${toSel.value}`
-    : toSel.value || fromSel.value || 'All time';
-
-  const coverageHtml = `
-    <div style="margin-bottom:10px;font-size:13px;font-weight:600">${rangeLabel}: ${presentedInRange.size}/${activeStudents.length} active students have presented</div>
-    <div style="display:flex;gap:20px;flex-wrap:wrap">
-      ${hasPresented.length ? `<div>
-        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.8px;color:var(--green);margin-bottom:4px">✓ Presented (${hasPresented.length})</div>
-        ${hasPresented.map(s=>`<span style="display:inline-block;background:#d4edda;color:var(--green);border-radius:4px;padding:2px 8px;font-size:12px;margin:2px">${s.name}</span>`).join('')}
-      </div>` : ''}
-      ${notYet.length ? `<div>
-        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.8px;color:var(--red);margin-bottom:4px">✗ Not Yet (${notYet.length})</div>
-        ${notYet.map(s=>`<span style="display:inline-block;background:#fde8e6;color:var(--red);border-radius:4px;padding:2px 8px;font-size:12px;margin:2px">${s.name}</span>`).join('')}
-      </div>` : ''}
-    </div>`;
-  document.getElementById('pres-coverage').innerHTML = coverageHtml;
-
   document.getElementById('pres-tbody').innerHTML = list.map(p=>`<tr>
     <td>${fmtDate(p.date)}</td><td>${p.semester}</td><td><strong>${p.student}</strong></td>
     <td style="font-size:12px">${p.notes||''}</td>
@@ -1263,7 +1224,7 @@ function renderPresentationYearGrid() {
   const byStu = {};
   STORE.presentations.forEach(p => {
     if (p.semester !== fall && p.semester !== spring) return;
-    if (!roster.has(p.student)) roster.set(p.student, { name: p.student });   // keep unmatched names visible
+    if (!roster.has(p.student)) return;   // the overview lists students only (guests/unmatched names stay in the log)
     (byStu[p.student] = byStu[p.student] || { fall: [], spring: [] })[p.semester === fall ? 'fall' : 'spring'].push(p.date);
   });
   const chips = (dates) => dates && dates.length
@@ -1643,7 +1604,6 @@ function setupEventHandlers() {
     document.getElementById('gta-tor').value='0';
     openModal('modal-gta');
   });
-  document.getElementById('gta-sort').addEventListener('change',renderGTATable);
   document.getElementById('btn-save-gta').addEventListener('click',()=>{
     const course=document.getElementById('gta-course').value.trim();
     if(!course) return showToast('Course required.','error');
